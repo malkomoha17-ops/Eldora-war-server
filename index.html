@@ -1,0 +1,242 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>خسوف الأبدية - لعبة الحرب والاستكشاف</title>
+<script src="/socket.io/socket.io.js"></script>
+  // توليد أو استرجاع معرّف اللاعب الدائم من ذاكرة الجهاز
+function getPersistentPlayerId() {
+  let pid = localStorage.getItem('eldora_player_id');
+  if (!pid) {
+    pid = 'player_' + Date.now() + '_' + Math.random().toString(36).substring(2, 8);
+    localStorage.setItem('eldora_player_id', pid);
+  }
+  return pid;
+}
+
+// إرسال التقدم للخادم لحفظه في قاعدة البيانات
+function syncToServer() {
+  if (isOnline && socket) {
+    socket.emit('sync_progress', {
+      resources: state.resources,
+      vip: state.vip,
+      debrisCleared: state.debrisCleared,
+      brazierLit: state.brazierLit,
+      burned: !state.brazierLit,
+      buildings: state.buildings,
+      troops: state.troops,
+      heroes: state.heroes
+    });
+  }
+}
+
+<style>
+  :root {
+    --bg-dark: #0d0b14;
+    --panel: rgba(22, 18, 34, 0.94);
+    --gold: #d4af37;
+    --crimson: #b91c1c;
+    --wolf: #0284c7;
+    --soul: #7e22ce;
+    --text: #f3f4f6;
+    --muted: #9ca3af;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; font-family: 'Segoe UI', Tahoma, sans-serif; user-select: none; }
+  body { background: var(--bg-dark); color: var(--text); overflow: hidden; height: 100vh; width: 100vw; }
+
+  /* شاشة البداية السينمائية */
+  #introScreen {
+    position: fixed; inset: 0; z-index: 1000;
+    background: radial-gradient(circle at center, #2a121d 0%, #09070d 85%);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: 20px; text-align: center;
+  }
+  .gothic-box {
+    border: 2px solid var(--gold); border-radius: 14px; background: rgba(15, 12, 24, 0.9);
+    box-shadow: 0 0 35px rgba(212, 175, 55, 0.25); padding: 22px; max-width: 520px; width: 100%;
+  }
+  h1 { color: var(--gold); font-size: 26px; margin-bottom: 8px; text-shadow: 0 2px 10px #000; }
+  .prologue { font-size: 14px; color: #d1d5db; line-height: 1.6; margin-bottom: 16px; }
+  .faction-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 16px; }
+  .faction-card {
+    border: 2px solid #374151; border-radius: 10px; padding: 10px 6px; cursor: pointer;
+    background: rgba(30, 25, 45, 0.7); transition: 0.2s;
+  }
+  .faction-card.selected { border-color: var(--gold); transform: translateY(-3px); box-shadow: 0 0 15px rgba(212,175,55,0.4); }
+  .faction-card h4 { font-size: 13px; margin: 4px 0; }
+  .faction-card p { font-size: 11px; color: var(--muted); }
+  input[type="text"] {
+    width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--gold);
+    background: #161224; color: #fff; text-align: center; margin-bottom: 12px; font-size: 15px;
+  }
+  .btn-gold {
+    background: linear-gradient(135deg, #b8860b, #facc15); color: #111; font-weight: bold;
+    border: none; padding: 12px 24px; border-radius: 8px; font-size: 16px; cursor: pointer; width: 100%;
+  }
+
+  /* الشريط العلوي للموارد */
+  #topHud {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+    background: var(--panel); border-bottom: 1px solid var(--gold);
+    padding: 6px 10px; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px;
+  }
+  .res-group { display: flex; gap: 8px; flex-wrap: wrap; font-size: 12px; font-weight: bold; }
+  .res-pill { background: rgba(255,255,255,0.07); padding: 4px 8px; border-radius: 6px; border: 1px solid rgba(212,175,55,0.3); }
+  .status-badge { font-size: 11px; padding: 3px 8px; border-radius: 12px; background: #1f2937; }
+
+  /* مرشدة القصة سيلينا */
+  #advisorBar {
+    position: fixed; top: 46px; left: 10px; right: 10px; z-index: 45;
+    background: linear-gradient(90deg, rgba(30,20,45,0.95), rgba(18,14,28,0.95));
+    border: 1px solid var(--gold); border-radius: 10px; padding: 8px 12px;
+    display: flex; align-items: center; gap: 10px; box-shadow: 0 4px 15px rgba(0,0,0,0.6);
+  }
+  .advisor-avatar {
+    width: 42px; height: 42px; border-radius: 50%; border: 2px solid var(--gold);
+    background: #3b1d5e; display: flex; align-items: center; justify-content: center; font-size: 22px; flex-shrink: 0;
+  }
+  .advisor-text { flex: 1; font-size: 12px; line-height: 1.4; }
+  .advisor-quest { color: #facc15; font-weight: bold; display: block; margin-top: 2px; }
+
+  /* منطقة اللعب الرئيسية (القلعة والخريطة) */
+  #gameViewport { position: fixed; inset: 0; top: 96px; bottom: 58px; overflow: hidden; }
+  #castleView {
+    width: 100%; height: 100%; overflow-y: auto; padding: 14px;
+    background: radial-gradient(circle at top, #2c1818 0%, #110e1a 80%);
+    transition: background 0.8s;
+  }
+  #castleView.restored { background: radial-gradient(circle at top, #1d2847 0%, #0f172a 80%); }
+
+  .section-title { color: var(--gold); font-size: 15px; margin: 10px 0 8px; border-bottom: 1px solid rgba(212,175,55,0.3); padding-bottom: 4px; }
+  .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(155px, 1fr)); gap: 10px; }
+  .card {
+    background: var(--panel); border: 1px solid #374151; border-radius: 10px; padding: 10px;
+    display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+  }
+  .card.ruin-debris { border-color: #ef4444; background: rgba(60, 20, 20, 0.6); }
+  .card h5 { font-size: 13px; color: #fde68a; }
+  .card p { font-size: 11px; color: var(--muted); }
+  .btn-sm {
+    background: #2563eb; color: #fff; border: none; padding: 6px 8px; border-radius: 6px;
+    font-size: 12px; cursor: pointer; font-weight: bold;
+  }
+  .btn-sm.warn { background: #dc2626; }
+  .btn-sm.purple { background: #7e22ce; }
+
+  /* خريطة العالم العلوية مع التكبير */
+  #worldMapView { display: none; width: 100%; height: 100%; position: relative; background: #0a1410; }
+  #mapCanvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  .map-controls {
+    position: absolute; bottom: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px;
+  }
+  .map-btn {
+    width: 38px; height: 38px; border-radius: 8px; background: var(--panel);
+    border: 1px solid var(--gold); color: var(--gold); font-size: 18px; font-weight: bold; cursor: pointer;
+  }
+
+  /* الشريط السفلي للتنقل */
+  #bottomNav {
+    position: fixed; bottom: 0; left: 0; right: 0; height: 58px; z-index: 50;
+    background: var(--panel); border-top: 1px solid var(--gold);
+    display: grid; grid-template-columns: repeat(5, 1fr);
+  }
+  .nav-item {
+    background: none; border: none; color: var(--text); font-size: 11px;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; cursor: pointer;
+  }
+  .nav-item.active { color: var(--gold); background: rgba(212,175,55,0.12); }
+
+  /* النوافذ المنبثقة */
+  .modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.78); z-index: 200;
+    display: none; align-items: center; justify-content: center; padding: 16px;
+  }
+  .modal-box {
+    background: #161224; border: 2px solid var(--gold); border-radius: 12px;
+    max-width: 440px; width: 100%; padding: 16px; max-height: 85vh; overflow-y: auto;
+  }
+  .modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .close-btn { background: #dc2626; color: #fff; border: none; border-radius: 6px; padding: 4px 10px; cursor: pointer; }
+  .tier-row {
+    border: 1px solid #374151; border-radius: 8px; padding: 8px; margin-bottom: 8px;
+    display: flex; justify-content: space-between; align-items: center; background: rgba(255,255,255,0.03);
+  }
+</style>
+</head>
+<body>
+
+<!-- شاشة البداية السينمائية واختيار البطل المؤسس -->
+<div id="introScreen">
+  <div class="gothic-box">
+    <h1>⚔️ خسوف الأبدية</h1>
+    <p class="prologue">
+      سقطت قلعتك في ليلة الخسوف وتحولت إلى رماد... بصفتك <b>سيد العهد</b>، عليك إزالة الأنقاض، إشعال الشعلة الخالدة، وتوحيد الفصائل الثلاثة لاستكشاف <b>«مبنى غامض يرجى الحذر»</b> واستعادة العرش.
+    </p>
+    <input type="text" id="playerNameInput" placeholder="أدخل اسم القائد..." maxlength="16" />
+    <div class="faction-grid">
+      <div class="faction-card selected" onclick="selectFaction('vampire', this)">
+        <div style="font-size:24px;">🧛</div>
+        <h4>فلاد (مصاصو الدماء)</h4>
+        <p>+20% سرعة استكشاف</p>
+      </div>
+      <div class="faction-card" onclick="selectFaction('werewolf', this)">
+        <div style="font-size:24px;">🐺</div>
+        <h4>غاروك (المستذئبون)</h4>
+        <p>+20% هجوم ضد الوحوش</p>
+      </div>
+      <div class="faction-card" onclick="selectFaction('soul', this)">
+        <div style="font-size:24px;">👻</div>
+        <h4>كايلن (قاتلو الأرواح)</h4>
+        <p>+20% غنائم وشظايا</p>
+      </div>
+    </div>
+    <button class="btn-gold" onclick="enterGame()">🔥 دخول القلعة المحروقة</button>
+  </div>
+</div>
+
+<!-- الشريط العلوي -->
+<div id="topHud">
+  <div class="res-group">
+    <span class="res-pill">🌾 <span id="resFood">300</span></span>
+    <span class="res-pill">🪵 <span id="resWood">300</span></span>
+    <span class="res-pill">🪨 <span id="resStone">200</span></span>
+    <span class="res-pill">⛓️ <span id="resIron">150</span></span>
+    <span class="res-pill">💎 <span id="resGems">50</span></span>
+    <span class="res-pill">📜 <span id="resShards">0</span></span>
+  </div>
+  <span class="status-badge" id="netStatus">🟢 متصل بالخادم</span>
+</div>
+
+<!-- مرشدة القصة سيلينا -->
+<div id="advisorBar">
+  <div class="advisor-avatar">🧝‍♀️</div>
+  <div class="advisor-text">
+    <span id="advisorSpeech">سيلينا: أيها القائد، قلعتنا محروقة والضباب يحاصرنا! أزل الأنقاض وأشعل الشعلة المركزية أولاً.</span>
+    <span class="advisor-quest" id="advisorQuest">المهمة الحالية: تنظيف 3 أكوام من الأنقاض المحترقة (0/3)</span>
+  </div>
+</div>
+
+<!-- منطقة العرض الرئيسية -->
+<div id="gameViewport">
+  <!-- داخل القلعة -->
+  <div id="castleView">
+    <div id="ruinsSection">
+      <div class="section-title">🔥 أنقاض القلعة المحروقة والشعلة الخالدة</div>
+      <div class="grid-cards" id="debrisContainer"></div>
+    </div>
+
+    <div class="section-title">🏗️ مباني الموارد الأربعة</div>
+    <div class="grid-cards" id="resourceBuildings"></div>
+
+    <div class="section-title">⚔️ ثكنات الفصائل الثلاثة</div>
+    <div class="grid-cards" id="factionBuildings"></div>
+  </div>
+
+  <!-- خريطة العالم -->
+  <div id="worldMapView">
+    <canvas id="mapCanvas"></canvas>
+    <div class="map-controls">
+      <button class="map-btn" onclick="radarScan()" title="مسح راداري">📡</button>
+      <button class="map-btn" onclick="zoomMap(1.2)">+</button>
+      <button class="map-btn" onclick="zoomMap(0.8)">-</button>
